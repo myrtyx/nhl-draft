@@ -24,9 +24,14 @@ if [ $# -eq 0 ]; then
     exit 0
   fi
 fi
-.venv/bin/python tools/scrape.py
-node tools/check.js
-if ! git diff --quiet -- data/yahoo_proj.json data/yahoo_p7.json; then
+# сломанные проекции не мешают счёту недели (09.12: упал check.js — вторник не снялся)
+ok=1
+.venv/bin/python tools/scrape.py || ok=0
+[ $ok -eq 1 ] && { node tools/check.js || ok=0; }
+if [ $ok -eq 0 ]; then
+  echo "! проекции не прошли — не коммичу, счёт снимаю"
+  git checkout -q -- data/yahoo_proj.json data/yahoo_p7.json
+elif ! git diff --quiet -- data/yahoo_proj.json data/yahoo_p7.json; then
   git -c user.name=Martins -c user.email=martins.rots@gmail.com commit -q \
     -m "Yahoo-проекции $(date +%d.%m)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" \
     -- data/yahoo_proj.json data/yahoo_p7.json

@@ -59,14 +59,31 @@ fi
 # недописанный снимок прошлого захода (упал check.js) мешает pull — его всё равно переснимаю
 git checkout -q -- data/yahoo_proj.json data/yahoo_p7.json
 git pull -q --rebase origin main || fail $? pull
-$PY tools/scrape.py || fail $? scrape
-CHECK_PREPARE_MS=6000 node tools/check.js || fail $? check.js  # проц lynx медленнее мака
-if ! git diff --quiet -- data/yahoo_proj.json data/yahoo_p7.json; then
+# Сломанные проекции не мешают счёту недели: 09.12 упавший check.js оставил сайт
+# без вторника (сыгранный день по угаданному составу — Перфетти «на лавке»).
+# Проекции тогда не коммитятся, счёт снимается, звонок — после счёта.
+proj=""
+$PY tools/scrape.py; rc=$?
+[ $rc -eq 4 ] && fail 4 scrape
+[ $rc -ne 0 ] && proj="scrape (код $rc)"
+if [ -z "$proj" ]; then
+  CHECK_PREPARE_MS=6000 node tools/check.js; rc=$?  # проц lynx медленнее мака
+  [ $rc -ne 0 ] && proj="check.js (код $rc)"
+fi
+if [ -n "$proj" ]; then
+  echo "!! проекции: $proj — не коммичу, счёт снимаю"
+  git checkout -q -- data/yahoo_proj.json data/yahoo_p7.json
+elif ! git diff --quiet -- data/yahoo_proj.json data/yahoo_p7.json; then
   git -c user.name=Martins -c user.email=martins.rots@gmail.com commit -q \
     -m "Yahoo-проекции $(date +%d.%m) (lynx)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" \
     -- data/yahoo_proj.json data/yahoo_p7.json
   git push -q origin main || { git pull -q --rebase origin main && git push -q origin main; } || fail $? push
 fi
 $PY tools/yahoo_week.py || fail $? yahoo_week
+if [ -n "$proj" ]; then  # следующие заходы дня выйдут на --check, так что звоню сейчас
+  alert proj "Проекции Yahoo не обновились: $proj. Счёт недели снят. Лог: ~/logs/nhl-nightly.log на lynx."
+  echo "== счёт снят, проекции нет $(date '+%T')"
+  exit 1
+fi
 rm -f "$ALERT"
 echo "== готово $(date '+%T')"
