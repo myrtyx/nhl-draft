@@ -33,6 +33,12 @@ PAUSE = 4.0
 
 SKATER_COLS = ["gp","rank_pre","rank_cur","ros_pct","g","a","pm","ppp","sog","fw","hit","blk"]
 GOALIE_COLS = ["gp","rank_pre","rank_cur","ros_pct","w","sv","sa","svpct","sho"]
+# Столбцы — по заголовку таблицы, не по месту: 09.12 Yahoo вставил «Pos Rank»
+# после «% Ros», всё съехало на один (голы стали пустыми, передачи — голами),
+# а ночной check.js это поймал. Нет нужного заголовка — падаю, а не гадаю.
+HEAD = {"GP*": "gp", "Pre-Season": "rank_pre", "Current": "rank_cur", "% Ros": "ros_pct",
+        "G": "g", "A": "a", "+/-": "pm", "PPP": "ppp", "SOG": "sog", "FW": "fw", "HIT": "hit", "BLK": "blk",
+        "W": "w", "SV": "sv", "SA*": "sa", "SV%": "svpct", "SHO": "sho"}
 COUNTING = {"gp","g","a","pm","ppp","sog","fw","hit","blk","w","sv","sa","sho"}
 FLAGS = {"O","IR","IR+","IR-LT","IR-NR","DTD","NA","SUSP"}
 NHL_CODE = {"LA": "LAK", "NJ": "NJD", "SJ": "SJS", "TB": "TBL"}
@@ -87,6 +93,8 @@ async def grab(pg, stat, pos, status, i):
             await pg.wait_for_selector("table.Table-interactive", state="attached", timeout=25000)
             rows = await pg.eval_on_selector_all("table.Table-interactive tbody tr",
                 "trs => trs.map(tr => [...tr.children].map(td => td.innerText))")
+            head = await pg.eval_on_selector_all("table.Table-interactive thead tr",
+                "trs => trs.length ? [...trs[trs.length-1].children].map(th => th.innerText.trim()) : []")
             break
         except Exception as e:
             if attempt == 4:
@@ -95,6 +103,10 @@ async def grab(pg, stat, pos, status, i):
             print(f"  {stat} {status} {pos} стр. {i+1}: {str(e)[:40]} — жду {wait} с", flush=True)
             await asyncio.sleep(wait)
     await asyncio.sleep(PAUSE)
+    at = {HEAD[h]: j for j, h in enumerate(head) if h in HEAD}
+    miss = [c for c in cols if c not in at]
+    if miss:
+        raise SystemExit(f"Yahoo поменял таблицу {stat} {pos}: нет столбцов {miss}; заголовки {head}")
     out = []
     for cells in rows:
         if len(cells) < 8: continue
@@ -102,7 +114,7 @@ async def grab(pg, stat, pos, status, i):
         if not name: continue
         rec = {"name": name, "team": team, "pos": poss, "status": cells[4].strip().split("\n")[0]}
         if inj: rec["inj"] = inj
-        rec.update(zip(cols, (num(c) for c in cells[5:5+len(cols)])))
+        rec.update({c: num(cells[at[c]]) if at[c] < len(cells) else None for c in cols})
         out.append(rec)
     return out
 
