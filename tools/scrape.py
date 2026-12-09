@@ -94,7 +94,7 @@ async def grab(pg, stat, pos, status, i):
             rows = await pg.eval_on_selector_all("table.Table-interactive tbody tr",
                 "trs => trs.map(tr => [...tr.children].map(td => td.innerText))")
             head = await pg.eval_on_selector_all("table.Table-interactive thead tr",
-                "trs => trs.length ? [...trs[trs.length-1].children].map(th => th.innerText.trim()) : []")
+                "trs => trs.length ? [...trs[trs.length-1].children].map(th => th.innerText.replace(/[\\ue000-\\uf8ff]/g, \"\").trim()) : []")
             break
         except Exception as e:
             if attempt == 4:
