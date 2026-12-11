@@ -169,6 +169,32 @@ def per_club_goalies(gl):
         for r, g in zip(rs, gp): scale(r, g / r["gp"])
     return raw
 
+RATE_CATS = ("g", "a", "ppp", "sog", "fw", "hit", "blk")
+RATE_REF_GP = 20   # опора — игроки с полноценным прогнозом матчей
+RATE_REF_TOP = 5   # 5-й по темпу в лиге: пара сбойных строк опору не сдвинет
+RATE_MAX = 2.0     # во сколько раз выше опоры темп за матч считается сбоем
+
+def drop_absurd(sk):
+    """Строки, где Yahoo дал невозможный темп за матч, выкидываю: carry_stale
+    подставит вчерашнюю, а нет вчерашней — игрока в пуле просто нет.
+    11.12 Yahoo выдал Kyle Burroughs (DAL, третья пара) 11,6 хита и 6,5 блока
+    за матч — втрое выше лидеров лиги; сайт ставил его первой заменой."""
+    def rate(r, c): return (r.get(c) or 0) / r["gp"]
+    ref = {}
+    for c in RATE_CATS:
+        xs = sorted((rate(r, c) for r in sk if (r.get("gp") or 0) >= RATE_REF_GP), reverse=True)
+        ref[c] = xs[RATE_REF_TOP - 1] if len(xs) >= RATE_REF_TOP else None
+    keep, bad = [], []
+    for r in sk:
+        over = [c for c in RATE_CATS if (r.get("gp") or 0) >= 1 and ref[c] and rate(r, c) > RATE_MAX * ref[c]]
+        if over:
+            bad.append(f"{r['name']} ({', '.join(f'{c} {rate(r, c):.1f}/м при опоре {ref[c]:.1f}' for c in over)})")
+        else:
+            keep.append(r)
+    if bad:
+        print(f"!! невозможный прогноз Yahoo, строка не взята ({len(bad)}): {'; '.join(bad)}")
+    return keep
+
 def carry_stale(cur, prev):
     have = {r["name"] for r in cur}
     stale = [{**r, "stale": True} for r in prev if r["name"] not in have]
@@ -181,6 +207,7 @@ def finish_proj(sk, gl, prev, fetched):
     """S_PSR → формат движка; prev — прошлый yahoo_proj.json."""
     to_full_season(sk, club_games_played())
     club = per_club_goalies(gl)
+    sk = drop_absurd(sk)
     sk, st_sk = carry_stale(sk, prev["skaters"])
     gl, st_gl = carry_stale(gl, prev["goalies"])
     lo, hi = min(club, key=club.get), max(club, key=club.get)

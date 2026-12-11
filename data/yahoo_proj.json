@@ -15332,26 +15332,6 @@
    "blk": 16.8
   },
   {
-   "name": "Kyle Burroughs",
-   "team": "DAL",
-   "pos": [
-    "D"
-   ],
-   "status": "FA",
-   "gp": 84.0,
-   "rank_pre": 990,
-   "rank_cur": 1,
-   "ros_pct": 1,
-   "g": 11.8,
-   "a": 19.0,
-   "pm": 0.0,
-   "ppp": 4.8,
-   "sog": 281.6,
-   "fw": 0.0,
-   "hit": 976.9,
-   "blk": 549.1
-  },
-  {
    "name": "Jakob Pelletier",
    "team": "TB",
    "pos": [
