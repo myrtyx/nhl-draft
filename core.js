@@ -392,7 +392,43 @@ function slotFor(p, used){
   return bn();
 }
 
+// Поправка прогноза на возраст и летнюю смену клуба — только для драфта.
+// Yahoo просто усредняет прошлые сезоны и старение не закладывает: в сентябре
+// 2026 его прогноз / среднее трёх сезонов = 97–102 % и у 20-летних, и у 35-летних.
+// Множители — 1074 игрокосезона 2021–2025 (40+ матчей годом раньше, без
+// обменов по ходу сезона), проверка на отложенном сезоне: ошибка бросков −11 %,
+// голов −7 %, передач −5 %, PPP −2 %. Хитам, блокам и вбрасываниям не помогает —
+// их не трогаю. Разбор: DECISIONS 14.12.2026.
+// d.preseason, age и moved ставит tools/scrape.py, пока сезон не начался. По ходу
+// сезона их нет: там Yahoo уже видел игру, и этими числами его не правлю.
+const AGE_FIX = [ // возраст до (не включая), множители
+  [24, {g:1.16, a:1.10, ppp:1.15, sog:1.12}],
+  [27, {g:1.07, a:1.04, ppp:1.07, sog:1.05}],
+  [30, {g:0.97, a:1.02, ppp:1.04, sog:0.99}],
+  [33, {g:0.96, a:0.94, ppp:0.90, sog:0.96}],
+  [99, {g:0.90, a:0.92, ppp:0.88, sog:0.91}],
+];
+const MOVE_FIX = [ // сменил клуб летом: до 30 лет и с 30
+  [30, {g:0.90, a:0.97, ppp:0.95, sog:0.96}],
+  [99, {g:0.83, a:0.85, ppp:0.82, sog:0.92}],
+];
+function ageFix(d){
+  if (!d.preseason) return;
+  const row = (t, age) => t.find(x => age < x[0])[1];
+  for (const p of d.skaters){
+    if (p.age == null || p.yahoo) continue;   // новичок без сезона НХЛ или уже поправлен
+    p.yahoo = {};
+    const A = row(AGE_FIX, p.age), M = p.moved ? row(MOVE_FIX, p.age) : null;
+    for (const k of Object.keys(A)){
+      if (p[k] == null) continue;
+      p.yahoo[k] = p[k];
+      p[k] = p[k] * A[k] * (M ? M[k] : 1);
+    }
+  }
+}
+
 function prepare(d){
+  ageFix(d);
   d.skaters.forEach(p => { p.isG = false; });
   d.goalies.forEach(p => { p.isG = true; if (!p.pos || !p.pos.length) p.pos = ['G']; });
   buildZ(d.skaters, SK_CATS);

@@ -42,4 +42,18 @@ say(Math.abs(C.pAtLeast(ps, 7) - 0.3872) < 0.001, 'свёртка P(7 из 12)',
 
 say(Math.abs(pts - 0.5) < 0.1 && !mono, 'pts лиги', pts.toFixed(3) + ' в среднем (эталон 0.500)' + (mono ? ', pts < p7 у ' + mono : ''));
 
+// Поправка драфта на возраст и клуб: до сезона работает один раз, в сезоне — никогда.
+{
+  const raw = fs.readFileSync(__dirname + '/../data/yahoo_proj.json','utf8');
+  const mk = pre => { const d = JSON.parse(raw); if (pre) d.preseason = true; else delete d.preseason;
+    d.skaters.forEach((p,i) => { p.age = i % 2 ? 35 : 21; p.moved = i % 4 === 1; }); return d; };
+  const src = JSON.parse(raw).skaters, off = mk(false), on = mk(true);
+  C.prepare(off); C.prepare(on); C.prepare(on);
+  const near = (x,y) => Math.abs(x - y) < 1e-6;
+  say(off.skaters.every((p,i) => p.g === src[i].g && p.sog === src[i].sog), 'возраст: в сезоне прогноз не тронут', 'ок');
+  say(near(on.skaters[0].g, src[0].g*1.16) && near(on.skaters[1].g, src[1].g*0.90*0.83)
+      && near(on.skaters[3].g, src[3].g*0.90) && on.skaters[1].hit === src[1].hit,
+      'возраст: до сезона молодым +16 %, 35 и новый клуб −25 %', (on.skaters[1].g/src[1].g).toFixed(3));
+}
+
 process.exit(fail ? 1 : 0);

@@ -18,8 +18,8 @@
 Кого Yahoo больше не отдаёт, переносится из прошлого yahoo_proj.json со
 stale: true — пики и трансферы сайта ссылаются на игроков по имени.
 """
-import asyncio, json, pathlib, re, sys, time, urllib.request
-from datetime import datetime, timezone
+import asyncio, json, pathlib, re, sys, time, unicodedata, urllib.parse, urllib.request
+from datetime import date, datetime, timezone
 from playwright.async_api import async_playwright
 from yahoo_browser import dead, open_async
 
@@ -135,9 +135,64 @@ async def scrape_all():
     return {s: (list(got.get((s, "P"), {}).values()), list(got.get((s, "G"), {}).values()))
             for s in ("S_PSR", "S_PS7")}
 
+def get_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "curl/8.7.1"})
+    return json.load(urllib.request.urlopen(req, timeout=30))
+
+def stats_rows(ep, season):
+    """Все строки отчёта NHL stats за сезон; по 100 строк с паузой, иначе 429."""
+    sort = urllib.parse.quote('[{"property":"playerId","direction":"ASC"}]')
+    exp = urllib.parse.quote(f"seasonId={season} and gameTypeId=2")
+    rows, total = [], 1
+    while len(rows) < total:
+        j = get_json(f"https://api.nhle.com/stats/rest/en/skater/{ep}?isAggregate=false&isGame=false"
+                     f"&start={len(rows)}&limit=100&sort={sort}&cayenneExp={exp}")
+        if not j["data"]: break
+        total = j["total"]; rows += j["data"]
+        time.sleep(0.4)
+    return rows
+
+def preseason(now=None):
+    """Лето и предсезонка: (старт нового сезона, id двух прошлых). По ходу сезона None."""
+    now = now or datetime.now(timezone.utc)
+    if now.month not in (6, 7, 8, 9, 10): return None   # ночной снимок не зависит от лишнего запроса
+    now = now.strftime("%Y-%m-%dT%H:%M:%S")
+    sort = urllib.parse.quote('[{"property":"id","direction":"DESC"}]')
+    ss = get_json(f"https://api.nhle.com/stats/rest/en/season?sort={sort}&limit=4")["data"]
+    old = [s for s in ss if s["startDate"] <= now]
+    if now <= old[0]["endDate"]: return None
+    new = [s for s in ss if s["startDate"] > now]
+    start = new[-1]["startDate"][:10] if new else f"{now[:4]}-10-01"
+    return start, [s["id"] for s in old[:2]]
+
+def name_key(name):
+    s = unicodedata.normalize("NFKD", name)
+    return re.sub(r"[^a-z]", "", "".join(c for c in s if not unicodedata.combining(c)).lower())
+
+def add_age(sk, start, seasons):
+    """Возраст на старт сезона и смена клуба за лето — для ageFix в core.js.
+    Клуб прошлого сезона — последний из него; не играл год — из позапрошлого."""
+    full, short = {}, {}
+    for season in reversed(seasons):   # свежий сезон перекрывает старый
+        club = {r["playerId"]: r["teamAbbrevs"].split(",")[-1].strip() for r in stats_rows("summary", season)}
+        for r in stats_rows("bios", season):
+            v = (r["birthDate"], club.get(r["playerId"]))
+            d = r["positionCode"] == "D"   # два Элиаса Петтерссона: один защитник
+            full[(name_key(r["skaterFullName"]), d)] = v
+            # «Mitch» у Yahoo, «Mitchell» у NHL: фамилия + клуб + первая буква
+            short[(name_key(r["lastName"]), r.get("currentTeamAbbrev"), d, r["skaterFullName"][0])] = v
+    n = moved = 0
+    for r in sk:
+        d, team = "D" in r["pos"], NHL_CODE.get(r["team"], r["team"])
+        v = full.get((name_key(r["name"]), d)) or short.get((name_key(r["name"].split(" ", 1)[-1]), team, d, r["name"][0]))
+        if not v or not v[0]: continue
+        r["age"] = round((date.fromisoformat(start) - date.fromisoformat(v[0])).days / 365.25, 1)
+        r["moved"] = bool(v[1] and team and v[1] != team)
+        n += 1; moved += r["moved"]
+    print(f"предсезонка: возраст у {n} из {len(sk)} полевых, сменили клуб {moved} — core.js поправит прогноз")
+
 def club_games_played():
-    req = urllib.request.Request("https://api-web.nhle.com/v1/standings/now", headers={"User-Agent": "curl/8.7.1"})
-    st = json.load(urllib.request.urlopen(req, timeout=30))
+    st = get_json("https://api-web.nhle.com/v1/standings/now")
     return {t["teamAbbrev"]["default"]: t["gamesPlayed"] for t in st["standings"]}
 
 def scale(rec, k):
@@ -205,7 +260,9 @@ def by_rank(xs):
 
 def finish_proj(sk, gl, prev, fetched):
     """S_PSR → формат движка; prev — прошлый yahoo_proj.json."""
-    to_full_season(sk, club_games_played())
+    pre = preseason()
+    # летом standings/now отдаёт прошлый сезон (82 сыгранных) — остаток раздуло бы в 42 раза
+    to_full_season(sk, {} if pre else club_games_played())
     club = per_club_goalies(gl)
     sk = drop_absurd(sk)
     sk, st_sk = carry_stale(sk, prev["skaters"])
@@ -214,7 +271,9 @@ def finish_proj(sk, gl, prev, fetched):
     print(f"вратари: у Yahoo клуб в сумме {club[lo]:.0f} ({lo}) … {club[hi]:.0f} ({hi}) игр, привёл к {GOALIE_CLUB_GP}")
     if st_sk + st_gl:
         print(f"нет у Yahoo, взяты из прошлого файла ({len(st_sk + st_gl)}): {', '.join(st_sk + st_gl)}")
+    if pre: add_age(sk, *pre)
     return {"league": LEAGUE, "source": "yahoo S_PSR → полный сезон", "fetched": fetched,
+            **({"preseason": True} if pre else {}),
             "skaters": by_rank(sk), "goalies": by_rank(gl)}
 
 def save(res, fetched):
