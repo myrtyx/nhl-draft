@@ -166,6 +166,34 @@ def check_total(grids, half, rec, label):
                     print(f"  ! {label}: {k} по строкам {rec['s'][k]}, в TOTAL {v}", flush=True)
 
 
+def week_no(monday, matchups):
+    """Номер недели Yahoo. Неделя лиги бывает двойной (19-я — 01–14.02.2027, две календарные
+    подряд), поэтому номер беру из расписания сайта (hockey.json → matchups), а не
+    делением на 7. Понедельника там нет (плей-офф) — от последнего известного до него."""
+    known = max((m for m in matchups if m <= monday.isoformat()), default=None)
+    if not known:
+        return (monday - WEEK1).days // 7 + 1
+    return matchups[known]["week"] + (monday - date.fromisoformat(known)).days // 7
+
+
+def plan_weeks(et, matchups, weeks, week=None):
+    """Что снимать: [(неделя Yahoo, понедельник, заново целиком)]. Ключ файла —
+    понедельник, у двойной недели их два под одним номером."""
+    if week:
+        mondays = [WEEK1 + timedelta(days=7 * i) for i in range(30)]
+        return [(week, m, True) for m in mondays if week_no(m, matchups) == week]
+    cur = et - timedelta(days=et.weekday())
+    plan = [(week_no(cur, matchups), cur, False)]
+    # Прошлая календарная неделя: до вторника доснимаются её последние дни
+    # (воскресенье кончается по Риге уже в понедельник), со вторника, после
+    # правок статистики, — один раз заново.
+    last = cur - timedelta(days=7)
+    prev = weeks.get(last.isoformat())
+    if prev is not None and not prev.get("final"):
+        plan.insert(0, (week_no(last, matchups), last, et >= last + timedelta(days=8)))
+    return plan
+
+
 def week_totals(table):
     """Вкладка итогов: команда → суммы и взятые категории."""
     head = [COL.get(h, h) for h in table[0]]
@@ -207,24 +235,7 @@ def main():
         store = {}
     store.setdefault("weeks", {})
 
-    def monday_of(n):
-        for m, v in (state.get("matchups") or {}).items():
-            if v.get("week") == n:
-                return date.fromisoformat(m)
-        return WEEK1 + timedelta(days=7 * (n - 1))
-
-    cur = (et - WEEK1).days // 7 + 1
-    plan = []  # (неделя, понедельник, заново целиком)
-    if a.week:
-        plan.append((a.week, monday_of(a.week), True))
-    else:
-        plan.append((cur, monday_of(cur), False))
-        # Прошлая неделя: до вторника досниматься её последние дни (воскресенье
-        # кончается по Риге уже в понедельник), со вторника, после правок
-        # статистики, — один раз заново.
-        prev = store["weeks"].get(monday_of(cur - 1).isoformat()) if cur > 1 else None
-        if prev is not None and not prev.get("final"):
-            plan.insert(0, (cur - 1, monday_of(cur - 1), et >= monday_of(cur - 1) + timedelta(days=8)))
+    plan = plan_weeks(et, state.get("matchups") or {}, store["weeks"], a.week)
 
     # Снимаю дни, где все матчи NHL закончились, а в снимке их ещё нет.
     jobs = []
@@ -285,9 +296,10 @@ def main():
             wk["week"] = n
             if redo and et >= monday + timedelta(days=8):
                 wk["final"] = True
-            # Сверка: сумма дней = вкладка итогов.
+            # Сверка: сумма дней = вкладка итогов (у двойной недели — дни обеих половин).
+            days = [d for w in store["weeks"].values() if w.get("week") == n for d in w["days"].values()]
             for slot, t in sorted(wk["totals"].items(), key=lambda x: int(x[0])):
-                tot = {k: sum(day["teams"].get(slot, {}).get("s", {}).get(k, 0) for day in wk["days"].values()) for k in SK + GK + ["sa"]}
+                tot = {k: sum(day["teams"].get(slot, {}).get("s", {}).get(k, 0) for day in days) for k in SK + GK + ["sa"]}
                 bad = [f"{k} {tot[k]}≠{t['s'][k]}" for k in SK + GK if t["s"].get(k) is not None and abs(tot[k] - t["s"][k]) > 1e-9]
                 team = teams[slot]
                 print(f"  {team:24s} кат. {t['cw']}  " + (f"! дни ≠ итог: {', '.join(bad)}" if bad else "дни = итог"), flush=True)
